@@ -131,7 +131,7 @@ class MeetingsListViewModel : ViewModel() {
     private suspend fun checkConfig(): String? = try {
         val min = api.fetchMobileConfig().minAppVersion
         if (min != null && CoinsLiveFormat.isVersionOlder(BuildConfig.VERSION_NAME, min)) {
-            "Update required. Minimum version is $min."
+            "Update required. Open Play Store and install $min or newer."
         } else {
             null
         }

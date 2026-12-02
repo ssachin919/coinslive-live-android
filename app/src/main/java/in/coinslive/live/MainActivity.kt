@@ -17,6 +17,7 @@ import `in`.coinslive.live.deeplink.DeepLinkOutcome
 import `in`.coinslive.live.theme.CoinsLiveTheme
 import `in`.coinslive.live.ui.navigation.AppNav
 import `in`.coinslive.live.ui.room.PipController
+import `in`.coinslive.live.ui.update.ForceUpdateGate
 
 class MainActivity : ComponentActivity() {
 
@@ -38,7 +39,9 @@ class MainActivity : ComponentActivity() {
         val auth = CoinsLiveApp.instance.auth
         setContent {
             CoinsLiveTheme {
-                AppNav(auth)
+                ForceUpdateGate {
+                    AppNav(auth)
+                }
             }
         }
     }
