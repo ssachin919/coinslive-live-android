@@ -9,7 +9,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import `in`.coinslive.live.ui.room.rememberScreenShareToggle
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -155,10 +160,14 @@ private fun AdhyayanRoomContent(
     onEnd: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-
+    var showTools by remember { mutableStateOf(false) }
+    val toggleShare = rememberScreenShareToggle(
+        room = room,
+        onSharingChanged = viewModel::setScreenShareEnabled,
+        onError = { },
+    )
     val tracks by rememberTracks(
         sources = listOf(Track.Source.CAMERA, Track.Source.SCREEN_SHARE),
-        usePlaceholders = setOf(Track.Source.CAMERA),
     )
     val cameraTracks = tracks.filter { it.source == Track.Source.CAMERA }
     val sharer = tracks.firstOrNull { it.source == Track.Source.SCREEN_SHARE && it.publication != null }
@@ -228,7 +237,13 @@ private fun AdhyayanRoomContent(
                 },
                 actions = {
                     TextButton(onClick = onMinimise) { Text("Minimise", color = Color.White) }
-                    TextButton(onClick = onLeave) { Text("Leave", color = Color(0xFFFF8A80)) }
+                    TextButton(onClick = {
+                        viewModel.markChatVisible(true)
+                        showTools = true
+                    }) {
+                        val badge = if (state.chatUnread > 0) " (${state.chatUnread})" else ""
+                        Text("Room$badge", color = Color.White)
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = CoinsLiveColors.Navy,
@@ -253,11 +268,12 @@ private fun AdhyayanRoomContent(
                     isMicEnabled = state.isMicEnabled,
                     isCameraEnabled = state.isCameraEnabled,
                     isScreenShareEnabled = state.isScreenShareEnabled,
-                    canScreenShare = false,
+                    canScreenShare = true,
                     showEnd = state.isHost && state.status != "ended",
                     showMinimise = true,
                     onToggleMic = { scope.launch { viewModel.toggleMic(room) } },
                     onToggleCamera = { scope.launch { viewModel.toggleCamera(room) } },
+                    onToggleScreenShare = toggleShare,
                     onMinimise = onMinimise,
                     onEnd = onEnd,
                     onLeave = onLeave,
@@ -271,6 +287,14 @@ private fun AdhyayanRoomContent(
                 .padding(padding),
         ) {
             stage(Modifier.fillMaxSize())
+        }
+    }
+    if (showTools) {
+        ModalBottomSheet(onDismissRequest = {
+            showTools = false
+            viewModel.markChatVisible(false)
+        }) {
+            AdhyayanToolsSheet(state, viewModel)
         }
     }
 }

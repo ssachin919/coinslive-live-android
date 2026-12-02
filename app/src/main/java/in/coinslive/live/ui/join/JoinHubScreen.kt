@@ -96,6 +96,8 @@ class JoinHubViewModel : ViewModel() {
                             throw IllegalStateException("Waiting for host approval. Try again when admitted.")
                         }
                     }
+
+                    LiveRoomKind.MENTOR, LiveRoomKind.CALL -> Unit
                 }
                 _state.update { JoinUiState() }
                 onJoined(trimmedSlug, kind)
@@ -140,6 +142,8 @@ fun JoinHubScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     KindChip("Workshop", kind == LiveRoomKind.WEBINAR) { kind = LiveRoomKind.WEBINAR }
                     KindChip("Adhyayan", kind == LiveRoomKind.ADHYAYAN) { kind = LiveRoomKind.ADHYAYAN }
+                    KindChip("Mentor", kind == LiveRoomKind.MENTOR) { kind = LiveRoomKind.MENTOR }
+                    KindChip("Call", kind == LiveRoomKind.CALL) { kind = LiveRoomKind.CALL }
                 }
 
                 Column(
@@ -191,7 +195,12 @@ fun JoinHubScreen(
                 ErrorText(state.errorMessage)
 
                 CoinsLivePrimaryButton(
-                    title = if (kind == LiveRoomKind.WEBINAR) "Register and continue" else "Join Adhyayan",
+                    title = when (kind) {
+                        LiveRoomKind.WEBINAR -> "Register and continue"
+                        LiveRoomKind.ADHYAYAN -> "Join Adhyayan"
+                        LiveRoomKind.MENTOR -> "Join mentor session"
+                        LiveRoomKind.CALL -> "Join call"
+                    },
                     isLoading = state.isWorking,
                     enabled = slug.trim().isNotEmpty(),
                     onClick = { viewModel.join(kind, slug, displayName, roomCode, onJoined) },

@@ -50,36 +50,39 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- coinslive://workshop/{slug}/live -->
+            <!-- coinslive://workshop/{slug}/live and coinslive://adhyayan/{slug}/live only. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="coinslive"
-                    android:host="workshop" />
+                <data android:scheme="coinslive" android:host="workshop" android:pathPattern="/.*/live" />
+                <data android:scheme="coinslive" android:host="workshop" android:pathPattern="/.*/live/" />
+                <data android:scheme="coinslive" android:host="adhyayan" android:pathPattern="/.*/live" />
+                <data android:scheme="coinslive" android:host="adhyayan" android:pathPattern="/.*/live/" />
+                <data android:scheme="coinslive" android:host="sessions" android:pathPattern="/.*/live" />
+                <data android:scheme="coinslive" android:host="sessions" android:pathPattern="/.*/live/" />
+                <data android:scheme="coinslive" android:host="calls" android:pathPattern="/.*" />
+                <data android:scheme="coinslive" android:host="calls" android:pathPattern="/.*/" />
             </intent-filter>
 
-            <!-- coinslive://adhyayan/{slug}/live -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="coinslive"
-                    android:host="adhyayan" />
-            </intent-filter>
-
-            <!-- https://www.coinslive.in/workshop|adhyayan/... (App Links; www only) -->
+            <!-- https://www.coinslive.in/{workshop|adhyayan}/{slug}/live only. www, no apex, no site root. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="www.coinslive.in" />
-                <data android:pathPrefix="/workshop/" />
-                <data android:pathPrefix="/adhyayan/" />
+                <data android:scheme="https" android:host="www.coinslive.in" android:pathPattern="/workshop/.*/live" />
+                <data android:scheme="https" android:host="www.coinslive.in" android:pathPattern="/workshop/.*/live/" />
+                <data android:scheme="https" android:host="www.coinslive.in" android:pathPattern="/adhyayan/.*/live" />
+                <data android:scheme="https" android:host="www.coinslive.in" android:pathPattern="/adhyayan/.*/live/" />
+                <data android:scheme="https" android:host="www.coinslive.in" android:pathPattern="/sessions/.*/live" />
+                <data android:scheme="https" android:host="www.coinslive.in" android:pathPattern="/sessions/.*/live/" />
+                <data android:scheme="https" android:host="www.coinslive.in" android:pathPattern="/calls/.*" />
+                <data android:scheme="https" android:host="www.coinslive.in" android:pathPattern="/calls/.*/" />
             </intent-filter>
         </activity>
+        <service
+            android:name="io.livekit.android.room.track.screencapture.ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>

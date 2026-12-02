@@ -10,6 +10,9 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.buildJsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -144,6 +147,18 @@ class CoinsLiveApiClient(
                     error = response.error,
                 )
             }
+
+            LiveRoomKind.MENTOR -> post(
+                "/api/mentor-sessions/${enc(request.slug)}/token",
+                buildJsonObject { },
+                bearerToken,
+            )
+
+            LiveRoomKind.CALL -> post(
+                "/api/call-meetings/${enc(request.slug)}/token",
+                buildJsonObject { },
+                bearerToken,
+            )
         }
 
     suspend fun fetchAdhyayanToken(slug: String, bearerToken: String): AdhyayanTokenResponse =
@@ -169,8 +184,39 @@ class CoinsLiveApiClient(
     suspend fun listWebinarParticipants(slug: String, bearerToken: String): WebinarParticipantsResponse =
         get("/api/workshop/${enc(slug)}/participants", bearerToken)
 
-    suspend fun fetchAblyToken(slug: String, bearerToken: String): AblyTokenResponse =
-        get("/api/workshop/${enc(slug)}/ably-token", bearerToken)
+    suspend fun fetchAblyToken(
+        slug: String,
+        bearerToken: String,
+        accessToken: String? = null,
+    ): AblyTokenResponse = get(
+        "/api/workshop/${enc(slug)}/ably-token",
+        bearerToken,
+        query = accessQuery(accessToken),
+    )
+
+    suspend fun getJson(
+        path: String,
+        bearerToken: String? = null,
+        query: Map<String, String> = emptyMap(),
+    ): JsonObject = get(path, bearerToken, query)
+
+    suspend fun postJson(
+        path: String,
+        body: JsonObject,
+        bearerToken: String? = null,
+    ): JsonObject = post(path, body, bearerToken)
+
+    suspend fun patchJson(
+        path: String,
+        body: JsonObject,
+        bearerToken: String? = null,
+    ): JsonObject {
+        val payload = json.encodeToString(body).toRequestBody(jsonMediaType)
+        val request = buildRequest("PATCH", path, emptyMap(), bearerToken, payload)
+        return decode(executeRaw(request))
+    }
+
+    fun jsonObject(build: JsonObjectBuilder.() -> Unit): JsonObject = buildJsonObject(build)
 
     suspend fun listQuestions(
         slug: String,

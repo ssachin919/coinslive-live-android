@@ -10,6 +10,12 @@ enum class LiveRoomKind {
 
     /** Peer study session (`/api/adhyayan`). */
     ADHYAYAN,
+
+    /** Mentor live session (`/api/mentor-sessions`). */
+    MENTOR,
+
+    /** Profile call (`/api/call-meetings`). Hidden when the server flag is off. */
+    CALL,
 }
 
 data class LiveJoinRequest(
@@ -34,14 +40,27 @@ enum class WebinarClientRole(val wire: String) {
 @Serializable
 data class LiveTokenResponse(
     val ok: Boolean? = null,
-    val token: String,
-    val url: String,
-    val role: String,
+    val media: String? = null,
+    val token: String? = null,
+    val url: String? = null,
+    val playlistUrl: String? = null,
+    val role: String = "attendee",
     val roomName: String? = null,
-    val identity: String,
+    val identity: String? = null,
     val status: String? = null,
     val displayName: String? = null,
+    val hostDisconnected: Boolean? = null,
     val error: String? = null,
+    val phase: String? = null,
+    val permissions: MentorPermissions? = null,
+)
+
+@Serializable
+data class MentorPermissions(
+    val allowCamera: Boolean = false,
+    val allowMicrophone: Boolean = false,
+    val allowScreenShare: Boolean = false,
+    val chatDisabled: Boolean = false,
 )
 
 @Serializable

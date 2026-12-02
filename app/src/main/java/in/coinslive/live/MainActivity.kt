@@ -2,7 +2,9 @@ package `in`.coinslive.live
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -11,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import `in`.coinslive.live.deeplink.DeepLink
 import `in`.coinslive.live.deeplink.DeepLinkInbox
+import `in`.coinslive.live.deeplink.DeepLinkOutcome
 import `in`.coinslive.live.theme.CoinsLiveTheme
 import `in`.coinslive.live.ui.navigation.AppNav
 import `in`.coinslive.live.ui.room.PipController
@@ -28,7 +31,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         if (savedInstanceState == null) {
-            DeepLinkInbox.offer(DeepLink.parse(intent))
+            ingestDeepLink(intent, finishIfHandedToBrowser = true)
         }
         requestMediaPermissions()
 
@@ -43,7 +46,31 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        DeepLinkInbox.offer(DeepLink.parse(intent))
+        ingestDeepLink(intent, finishIfHandedToBrowser = false)
+    }
+
+    private fun ingestDeepLink(intent: Intent?, finishIfHandedToBrowser: Boolean) {
+        when (val outcome = DeepLink.resolve(intent)) {
+            is DeepLinkOutcome.Join -> {
+                outcome.request.accessToken?.let { token ->
+                    CoinsLiveApp.instance.accessStore.save(token, outcome.request.slug)
+                }
+                DeepLinkInbox.offer(outcome.request)
+            }
+            is DeepLinkOutcome.Browser -> {
+                openInBrowser(outcome.uri)
+                if (finishIfHandedToBrowser && isTaskRoot) finish()
+            }
+            DeepLinkOutcome.Ignore -> Unit
+        }
+    }
+
+    private fun openInBrowser(uri: Uri) {
+        val view = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+        val handlers = packageManager.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY)
+        val external = handlers.firstOrNull { it.activityInfo.packageName != packageName } ?: return
+        view.setPackage(external.activityInfo.packageName)
+        startActivity(view)
     }
 
     override fun onUserLeaveHint() {

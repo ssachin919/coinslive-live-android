@@ -59,5 +59,20 @@ Optional: copy `keystore.properties.example` → `keystore.properties` for local
 
 ## Deep links
 
+Custom scheme (no Digital Asset Links):
+
 - `coinslive://workshop/{slug}/live`
 - `coinslive://adhyayan/{slug}/live`
+- `coinslive://sessions/{slug}/live`
+- `coinslive://calls/{slug}`
+
+HTTPS App Links (`autoVerify`, www only; apex is not declared). Only the live join URL opens the app. Registration, setup, results, and `/calls/bookings` stay in the browser.
+
+- `https://www.coinslive.in/workshop/{slug}/live`
+- `https://www.coinslive.in/adhyayan/{slug}/live`
+- `https://www.coinslive.in/sessions/{slug}/live`
+- `https://www.coinslive.in/calls/{slug}`
+
+A workshop link is an attendee join unless it includes `host=1`. `t` is the attendee access token.
+
+Asset links: `https://www.coinslive.in/.well-known/assetlinks.json`

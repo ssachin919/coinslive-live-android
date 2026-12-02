@@ -47,6 +47,8 @@ import `in`.coinslive.live.ui.create.CreateWebinarScreen
 import `in`.coinslive.live.ui.home.HomeScreen
 import `in`.coinslive.live.ui.home.rememberMeetingsListViewModel
 import `in`.coinslive.live.ui.join.JoinHubScreen
+import `in`.coinslive.live.ui.call.CallRoomScreen
+import `in`.coinslive.live.ui.mentor.MentorRoomScreen
 import `in`.coinslive.live.ui.webinar.WebinarLobbyScreen
 import `in`.coinslive.live.ui.webinar.WebinarRoomScreen
 
@@ -79,9 +81,17 @@ object Routes {
         return "adhyayan/${Uri.encode(slug)}/room"
     }
 
+    const val MENTOR_ROOM = "mentor/{$ARG_SLUG}/room"
+    const val CALL_ROOM = "call/{$ARG_SLUG}/room"
+
+    fun mentorRoom(slug: String) = "mentor/${Uri.encode(slug)}/room"
+    fun callRoom(slug: String) = "call/${Uri.encode(slug)}/room"
+
     fun lobbyFor(kind: LiveRoomKind, slug: String): String = when (kind) {
         LiveRoomKind.WEBINAR -> webinarLobby(slug)
         LiveRoomKind.ADHYAYAN -> adhyayanLobby(slug)
+        LiveRoomKind.MENTOR -> mentorRoom(slug)
+        LiveRoomKind.CALL -> callRoom(slug)
     }
 }
 
@@ -179,6 +189,20 @@ private fun SignedInNavHost(auth: AuthSession) {
             ),
         ) {
             AdhyayanRoomScreen(onExit = { nav.popBackStack() })
+        }
+
+        composable(
+            Routes.MENTOR_ROOM,
+            arguments = listOf(navArgument(Routes.ARG_SLUG) { type = NavType.StringType }),
+        ) {
+            MentorRoomScreen(onExit = { nav.popBackStack() })
+        }
+
+        composable(
+            Routes.CALL_ROOM,
+            arguments = listOf(navArgument(Routes.ARG_SLUG) { type = NavType.StringType }),
+        ) {
+            CallRoomScreen(onExit = { nav.popBackStack() })
         }
     }
 }

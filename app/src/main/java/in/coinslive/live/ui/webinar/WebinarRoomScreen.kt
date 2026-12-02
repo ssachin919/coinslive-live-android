@@ -57,12 +57,15 @@ import `in`.coinslive.live.api.HostQuestion
 import `in`.coinslive.live.theme.CoinsLiveColors
 import `in`.coinslive.live.theme.CoinsLiveTheme
 import `in`.coinslive.live.ui.components.CenteredLoading
+import `in`.coinslive.live.ui.room.HlsStage
 import `in`.coinslive.live.ui.room.MediaControlBar
 import `in`.coinslive.live.ui.room.ParticipantStage
 import `in`.coinslive.live.ui.room.PipController
 import `in`.coinslive.live.ui.room.RememberPipMeeting
+import `in`.coinslive.live.ui.room.openOnWeb
 import `in`.coinslive.live.ui.room.participantLabel
 import `in`.coinslive.live.ui.room.rememberEnterPip
+import `in`.coinslive.live.ui.room.rememberScreenShareToggle
 import `in`.coinslive.live.theme.CoinsLiveFormat
 import `in`.coinslive.live.util.rememberMediaPermissionState
 import io.livekit.android.compose.local.RoomScope
@@ -70,6 +73,11 @@ import io.livekit.android.compose.state.rememberTracks
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.LocalParticipant
 import io.livekit.android.room.track.Track
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.launch
 
 private enum class SideTab(val label: String) {
@@ -118,6 +126,15 @@ fun WebinarRoomScreen(
     CoinsLiveTheme {
         val room = state.room
         when {
+            !state.playlistUrl.isNullOrBlank() && room == null -> {
+                WorkshopWatch(
+                    state = state,
+                    viewModel = viewModel,
+                    inPip = inPip,
+                    onMinimise = { enterPip() },
+                    onLeave = leaveRoom,
+                )
+            }
             room == null -> ConnectingScreen(
                 title = state.title ?: viewModel.slug,
                 message = state.errorMessage ?: when {
@@ -157,6 +174,134 @@ fun WebinarRoomScreen(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkshopWatch(
+    state: WebinarRoomState,
+    viewModel: WebinarRoomViewModel,
+    inPip: Boolean,
+    onMinimise: () -> Unit,
+    onLeave: () -> Unit,
+) {
+    var showChat by remember { mutableStateOf(false) }
+    val playlist = state.playlistUrl.orEmpty()
+    if (inPip) {
+        HlsStage(playlist, Modifier.fillMaxSize())
+        return
+    }
+    Scaffold(
+        containerColor = Color.Black,
+        topBar = {
+            TopAppBar(
+                title = { Text(state.title ?: viewModel.slug, color = Color.White, maxLines = 1) },
+                actions = {
+                    TextButton(onClick = onMinimise) { Text("Minimise", color = Color.White) }
+                    TextButton(onClick = {
+                        viewModel.markChatVisible(true)
+                        showChat = true
+                    }) {
+                        Text("Chat", color = Color.White)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = CoinsLiveColors.Navy),
+            )
+        },
+        bottomBar = {
+            MediaControlBar(
+                isMicEnabled = false,
+                isCameraEnabled = false,
+                isScreenShareEnabled = false,
+                showMediaToggles = false,
+                showEnd = false,
+                showMinimise = true,
+                onMinimise = onMinimise,
+                onLeave = onLeave,
+            )
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            HlsStage(playlist, Modifier.fillMaxSize())
+            RoomOverlays(state, viewModel, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+    if (showChat) {
+        CoinsLiveTheme(paper = true) {
+            ModalBottomSheet(onDismissRequest = {
+                showChat = false
+                viewModel.markChatVisible(false)
+            }) {
+                WebinarSidePanel(state, viewModel, Modifier.fillMaxWidth().height(520.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoomOverlays(
+    state: WebinarRoomState,
+    viewModel: WebinarRoomViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        state.reactionLabel?.let { label ->
+            Text(label, color = Color.White, modifier = Modifier.background(Color.Black.copy(alpha = 0.55f)).padding(8.dp))
+        }
+        state.activePrompt?.let { prompt ->
+            PromptCard(prompt) { choiceId ->
+                val id = prompt.str("id") ?: return@PromptCard
+                viewModel.answerPrompt(id, choiceId, null)
+            }
+        }
+        if (!state.isHost) {
+            ReactionRow(onReact = viewModel::sendReaction)
+        }
+        state.activeOffer?.let { offer ->
+            val title = offer.str("title") ?: "Offer"
+            Button(onClick = {
+                openOnWeb(context, "https://www.coinslive.in/workshop/${viewModel.slug}/")
+            }) { Text(title) }
+        }
+        if (state.isHost && state.hostPrompts.isNotEmpty()) {
+            TextButton(onClick = {
+                val id = state.hostPrompts.first().str("id") ?: return@TextButton
+                viewModel.showPrompt(id)
+            }) { Text("Show prompt", color = Color.White) }
+        }
+    }
+}
+
+@Composable
+private fun ReactionRow(onReact: (String) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("clap" to "Clap", "thumbsup" to "Yes", "heart" to "Heart", "laugh" to "Haha", "celebrate" to "Go").forEach { (wire, label) ->
+            TextButton(onClick = { onReact(wire) }) { Text(label, color = Color.White) }
+        }
+    }
+}
+
+@Composable
+private fun PromptCard(prompt: JsonObject, onChoice: (String) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Color.White)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(prompt.str("title") ?: "Prompt", color = CoinsLiveColors.OnLightPrimary, fontWeight = FontWeight.SemiBold)
+        val choices = prompt["choices"]?.jsonArray.orEmpty()
+        choices.forEach { node ->
+            val choice = node.jsonObject
+            val id = choice.str("id") ?: return@forEach
+            TextButton(onClick = { onChoice(id) }) { Text(choice.str("label") ?: "Choice") }
+        }
+    }
+}
+
+private fun JsonObject.str(key: String): String? =
+    this[key]?.jsonPrimitive?.contentOrNull
 
 @Composable
 private fun ConnectingScreen(
@@ -216,7 +361,12 @@ private fun WebinarRoomContent(
 
     val roleLabel = if (state.isHost) "Host" else "Attendee"
     val liveLabel = if (state.isLive) "LIVE" else if (state.isEnded) "Ended" else "Prep"
-    val subtitle = "$roleLabel � $liveLabel � ${state.attendeeCount} watching"
+    val subtitle = "$roleLabel · $liveLabel · ${state.attendeeCount} watching"
+    val toggleShare = rememberScreenShareToggle(
+        room = room,
+        onSharingChanged = viewModel::setScreenShareEnabled,
+        onError = viewModel::reportError,
+    )
 
     val stage: @Composable (Modifier) -> Unit = { modifier ->
         ParticipantStage(
@@ -268,8 +418,12 @@ private fun WebinarRoomContent(
                             Icon(Icons.Default.Share, contentDescription = "Share")
                         }
                     }
-                    TextButton(onClick = { showSidePanel = true }) {
-                        Text(if (state.isHost) "Tools" else "Chat", color = Color.White)
+                    TextButton(onClick = {
+                        viewModel.markChatVisible(true)
+                        showSidePanel = true
+                    }) {
+                        val unread = if (state.chatUnread > 0) " (${state.chatUnread})" else ""
+                        Text(if (state.isHost) "Tools$unread" else "Chat$unread", color = Color.White)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -296,13 +450,14 @@ private fun WebinarRoomContent(
                     MediaControlBar(
                         isMicEnabled = state.isMicEnabled,
                         isCameraEnabled = state.isCameraEnabled,
-                        isScreenShareEnabled = false,
-                        canScreenShare = false, // TODO: screen share (MediaProjection) on Android.
+                        isScreenShareEnabled = state.isScreenShareEnabled,
+                        canScreenShare = true,
                         showGoLive = state.canGoLive,
                         showEnd = !state.isEnded,
                         showMinimise = true,
                         onToggleMic = { scope.launch { viewModel.toggleMic(room) } },
                         onToggleCamera = { scope.launch { viewModel.toggleCamera(room) } },
+                        onToggleScreenShare = toggleShare,
                         onGoLive = {
                             scope.launch {
                                 if (viewModel.goLive()) {
@@ -349,7 +504,10 @@ private fun WebinarRoomContent(
                     }
                 }
             } else {
-                stage(Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize()) {
+                    stage(Modifier.fillMaxSize())
+                    RoomOverlays(state, viewModel, Modifier.align(Alignment.BottomCenter))
+                }
             }
         }
     }
@@ -357,7 +515,10 @@ private fun WebinarRoomContent(
     if (showSidePanel && !isWideLayout()) {
         CoinsLiveTheme(paper = true) {
             ModalBottomSheet(
-                onDismissRequest = { showSidePanel = false },
+                onDismissRequest = {
+                    showSidePanel = false
+                    viewModel.markChatVisible(false)
+                },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             ) {
                 WebinarSidePanel(
@@ -475,20 +636,50 @@ private fun QuestionItem(question: HostQuestion, isHost: Boolean, viewModel: Web
 
 @Composable
 private fun MessagesPanel(state: WebinarRoomState, viewModel: WebinarRoomViewModel, modifier: Modifier) {
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val events = state.chatEvents.filter { event ->
+        val audience = event.str("audience")
+        if (state.isHost) audience == "all" || audience == "host" else audience == "all"
+    }
     Column(modifier) {
-        LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp)) {
-            if (state.messages.isEmpty()) {
+        LazyColumn(
+            Modifier.weight(1f),
+            state = listState,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+        ) {
+            if (state.messages.isEmpty() && events.isEmpty() && state.pendingMessages.isEmpty()) {
                 item {
                     EmptyHint(if (state.isHost) "No messages yet." else "Send a private message to the host.")
                 }
+            }
+            items(events, key = { "evt-${it.str("id") ?: it.hashCode()}" }) { event ->
+                Text(
+                    event.str("body").orEmpty(),
+                    color = CoinsLiveColors.OnLightPrimary,
+                    modifier = Modifier.padding(vertical = 10.dp),
+                )
+                HorizontalDivider()
             }
             items(state.messages, key = { it.id }) { message ->
                 MessageItem(message, state.isHost, viewModel)
                 HorizontalDivider()
             }
+            items(state.pendingMessages, key = { it.id }) { pending ->
+                Text("You: ${pending.body}", color = CoinsLiveColors.OnLightPrimary, modifier = Modifier.padding(vertical = 8.dp))
+                if (pending.failed) {
+                    TextButton(onClick = { viewModel.retryMessage(pending.id) }) { Text("Retry") }
+                } else {
+                    Text("Sending...", color = CoinsLiveColors.OnLightMuted)
+                }
+            }
         }
         if (!state.isHost) {
-            ComposeRow(placeholder = "Message to host", action = "Send", onSend = viewModel::sendMessageToHost)
+            ComposeRow(
+                placeholder = "Message to host",
+                action = "Send",
+                onSend = {},
+                onSendResult = viewModel::sendMessageToHost,
+            )
         }
     }
 }
@@ -580,8 +771,14 @@ private fun EmptyHint(text: String) {
 }
 
 @Composable
-private fun ComposeRow(placeholder: String, action: String, onSend: (String) -> Unit) {
+private fun ComposeRow(
+    placeholder: String,
+    action: String,
+    onSend: (String) -> Unit,
+    onSendResult: ((String, (Boolean) -> Unit) -> Unit)? = null,
+) {
     var draft by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -591,7 +788,7 @@ private fun ComposeRow(placeholder: String, action: String, onSend: (String) -> 
     ) {
         OutlinedTextField(
             value = draft,
-            onValueChange = { draft = it },
+            onValueChange = { if (it.length <= 500) draft = it },
             modifier = Modifier.weight(1f),
             placeholder = { Text(placeholder) },
             singleLine = true,
@@ -599,10 +796,18 @@ private fun ComposeRow(placeholder: String, action: String, onSend: (String) -> 
         Button(
             onClick = {
                 val text = draft
-                draft = ""
-                onSend(text)
+                if (onSendResult != null) {
+                    sending = true
+                    onSendResult(text) { ok ->
+                        sending = false
+                        if (ok) draft = ""
+                    }
+                } else {
+                    draft = ""
+                    onSend(text)
+                }
             },
-            enabled = draft.isNotBlank(),
+            enabled = draft.isNotBlank() && !sending,
         ) { Text(action) }
     }
 }

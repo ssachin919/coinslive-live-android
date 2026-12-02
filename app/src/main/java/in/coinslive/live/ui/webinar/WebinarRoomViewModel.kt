@@ -14,8 +14,10 @@ import `in`.coinslive.live.api.WebinarBroadcast
 import `in`.coinslive.live.api.WebinarClientRole
 import `in`.coinslive.live.api.WebinarParticipant
 import `in`.coinslive.live.config.AppConfig
+import `in`.coinslive.live.realtime.EngagementRealtime
 import `in`.coinslive.live.ui.navigation.Routes
 import `in`.coinslive.live.ui.room.LiveKitRoomFactory
+import `in`.coinslive.live.ui.room.PendingChat
 import `in`.coinslive.live.util.CrashLog
 import io.livekit.android.room.Room
 import kotlinx.coroutines.Job
@@ -26,6 +28,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 data class WebinarRoomState(
     val connectionState: String = "Idle",
@@ -36,10 +44,19 @@ data class WebinarRoomState(
     val participants: List<WebinarParticipant> = emptyList(),
     val isMicEnabled: Boolean = false,
     val isCameraEnabled: Boolean = false,
+    val isScreenShareEnabled: Boolean = false,
     val role: WebinarClientRole = WebinarClientRole.HOST,
     val questions: List<HostQuestion> = emptyList(),
     val messages: List<HostInboxMessage> = emptyList(),
+    val pendingMessages: List<PendingChat> = emptyList(),
     val broadcasts: List<WebinarBroadcast> = emptyList(),
+    val chatEvents: List<JsonObject> = emptyList(),
+    val activePrompt: JsonObject? = null,
+    val hostPrompts: List<JsonObject> = emptyList(),
+    val activeOffer: JsonObject? = null,
+    val reactionLabel: String? = null,
+    val chatUnread: Int = 0,
+    val playlistUrl: String? = null,
     /** Non-null once LiveKit Room is created and connect has been attempted. */
     val room: Room? = null,
     val isConnected: Boolean = false,
@@ -49,6 +66,7 @@ data class WebinarRoomState(
     val isEnded: Boolean get() = status == "ended"
     val canGoLive: Boolean get() = isHost && !isLive && !isEnded && isConnected
     val canPublishMedia: Boolean get() = isHost
+    val isWatchingHls: Boolean get() = !playlistUrl.isNullOrBlank()
 }
 
 /**
@@ -88,6 +106,9 @@ class WebinarRoomViewModel(
     private var statusJob: Job? = null
     private var participantsJob: Job? = null
     private var engagementJob: Job? = null
+    private var realtime: EngagementRealtime? = null
+    private var chatSheetOpen = false
+    private var knownMessageCount = 0
 
     private val isHost get() = role == WebinarClientRole.HOST
 
@@ -134,6 +155,26 @@ class WebinarRoomViewModel(
                     ),
                     bearer,
                 )
+                if (tokenResponse.media == "hls" && !tokenResponse.playlistUrl.isNullOrBlank()) {
+                    _state.update {
+                        it.copy(
+                            connectionState = "Connected",
+                            isConnected = true,
+                            playlistUrl = tokenResponse.playlistUrl,
+                            status = tokenResponse.status ?: it.status,
+                            errorMessage = null,
+                        )
+                    }
+                    startPolling()
+                    startRealtime()
+                    refreshEngagementNow()
+                    return@launch
+                }
+                val liveKitUrl = tokenResponse.url
+                val liveKitToken = tokenResponse.token
+                if (liveKitUrl.isNullOrBlank() || liveKitToken.isNullOrBlank()) {
+                    throw CoinsLiveApiException(tokenResponse.error ?: "Workshop stream is not ready yet.")
+                }
                 _state.update {
                     it.copy(
                         connectionState = "Connecting…",
@@ -147,7 +188,7 @@ class WebinarRoomViewModel(
                 _state.update { it.copy(room = room) }
 
                 CrashLog.breadcrumb(appContext, "webinar:livekit_connect")
-                room.connect(tokenResponse.url, tokenResponse.token)
+                room.connect(liveKitUrl, liveKitToken)
                 CrashLog.breadcrumb(appContext, "webinar:connected")
                 CrashLog.clearBreadcrumb(appContext)
 
@@ -156,6 +197,21 @@ class WebinarRoomViewModel(
                     enableLocalMedia(room, enableMic, enableCamera)
                 }
             } catch (e: Exception) {
+                if (e is CoinsLiveApiException && (e.statusCode == 409 || e.statusCode == 503)) {
+                    _state.update {
+                        it.copy(
+                            connectionState = "Waiting for the host to go live.",
+                            errorMessage = null,
+                            isConnected = false,
+                        )
+                    }
+                    viewModelScope.launch {
+                        delay(8_000)
+                        started = false
+                        start(enableMic, enableCamera)
+                    }
+                    return@launch
+                }
                 CrashLog.write(appContext, e)
                 _state.update {
                     it.copy(
@@ -171,6 +227,7 @@ class WebinarRoomViewModel(
 
     private fun onRoomConnected() {
         _state.update { it.copy(connectionState = "Connected", isConnected = true, errorMessage = null) }
+        startRealtime()
         viewModelScope.launch {
             if (isHost) {
                 val presence = if (_state.value.isLive) "host_rejoin" else "enter_backstage"
@@ -234,6 +291,10 @@ class WebinarRoomViewModel(
 
     fun clearError() {
         _state.update { it.copy(errorMessage = null) }
+    }
+
+    fun reportError(message: String) {
+        _state.update { it.copy(errorMessage = message) }
     }
 
     // endregion
@@ -306,26 +367,164 @@ class WebinarRoomViewModel(
     private suspend fun refreshEngagementNow() {
         try {
             val bearer = auth.bearerToken()
-            if (isHost) {
-                val questions = api.listQuestions(slug, bearerToken = bearer)
-                val messages = api.listMessages(slug, bearerToken = bearer)
-                val broadcasts = api.listBroadcasts(slug, bearer)
-                _state.update { it.copy(questions = questions, messages = messages, broadcasts = broadcasts) }
+            val token = accessToken
+            val questions = if (isHost) {
+                api.listQuestions(slug, bearerToken = bearer)
             } else {
-                val token = accessToken ?: return
-                val questions = api.listQuestions(slug, bearerToken = bearer, accessToken = token)
-                val messages = api.listMessages(slug, bearerToken = bearer, accessToken = token)
-                _state.update { it.copy(questions = questions, messages = messages, broadcasts = emptyList()) }
+                api.listQuestions(slug, bearerToken = bearer, accessToken = token)
+            }
+            val messages = if (isHost) {
+                api.listMessages(slug, bearerToken = bearer)
+            } else {
+                api.listMessages(slug, bearerToken = bearer, accessToken = token)
+            }
+            val broadcasts = if (isHost) api.listBroadcasts(slug, bearer) else emptyList()
+            val events = runCatching {
+                api.getJson(
+                    "/api/workshop/${android.net.Uri.encode(slug)}/chat-events",
+                    bearer,
+                    query = if (token.isNullOrBlank()) emptyMap() else mapOf("accessToken" to token),
+                )["events"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+            }.getOrDefault(emptyList())
+            val prompts = runCatching {
+                api.getJson(
+                    "/api/workshop/${android.net.Uri.encode(slug)}/prompts",
+                    bearer,
+                    query = if (token.isNullOrBlank()) emptyMap() else mapOf("accessToken" to token),
+                )
+            }.getOrNull()
+            val offer = runCatching {
+                api.getJson("/api/workshop/${android.net.Uri.encode(slug)}/offers", bearer)
+            }.getOrNull()
+            val previousCount = knownMessageCount
+            val nextCount = messages.size + events.size + broadcasts.size
+            val unread = if (chatSheetOpen || previousCount == 0) 0 else {
+                _state.value.chatUnread + (nextCount - previousCount).coerceAtLeast(0)
+            }
+            knownMessageCount = nextCount
+            _state.update {
+                it.copy(
+                    questions = questions,
+                    messages = messages,
+                    broadcasts = broadcasts,
+                    chatEvents = events,
+                    activePrompt = prompts?.get("prompt")?.let { node ->
+                        runCatching { node.jsonObject }.getOrNull()
+                    },
+                    hostPrompts = prompts?.get("prompts")?.let { node ->
+                        runCatching { node.jsonArray.map { item -> item.jsonObject } }.getOrDefault(emptyList())
+                    }.orEmpty(),
+                    activeOffer = offer?.get("offer")?.let { node ->
+                        runCatching { node.jsonObject }.getOrNull()
+                    },
+                    chatUnread = unread,
+                )
             }
         } catch (_: Exception) {
             // Keep prior lists on transient poll failures.
         }
     }
 
-    fun sendMessageToHost(body: String) = runAction {
+    fun markChatVisible(visible: Boolean) {
+        chatSheetOpen = visible
+        if (visible) _state.update { it.copy(chatUnread = 0) }
+    }
+
+    fun sendReaction(name: String) = runAction {
         val token = accessToken ?: return@runAction
-        api.sendWebinarMessage(slug, body.trim(), token, auth.bearerToken())
+        api.postJson(
+            "/api/workshop/${android.net.Uri.encode(slug)}/reactions",
+            api.jsonObject {
+                put("reaction", name)
+                put("accessToken", token)
+            },
+            auth.bearerToken(),
+        )
+    }
+
+    fun answerPrompt(promptId: String, choiceId: String?, text: String?) = runAction {
+        val token = accessToken ?: return@runAction
+        val body = api.jsonObject {
+            put("accessToken", token)
+            if (!choiceId.isNullOrBlank()) put("choiceId", choiceId)
+            if (!text.isNullOrBlank()) {
+                // Form prompts take field values. A single text box uses the first field when present.
+            }
+        }
+        api.postJson(
+            "/api/workshop/${android.net.Uri.encode(slug)}/prompts/${android.net.Uri.encode(promptId)}/responses",
+            if (text.isNullOrBlank()) body else api.jsonObject {
+                put("accessToken", token)
+                if (!choiceId.isNullOrBlank()) put("choiceId", choiceId)
+            },
+            auth.bearerToken(),
+        )
         refreshEngagementNow()
+    }
+
+    fun showPrompt(promptId: String) = runAction {
+        api.postJson(
+            "/api/workshop/${android.net.Uri.encode(slug)}/prompts/${android.net.Uri.encode(promptId)}",
+            api.jsonObject { put("action", "show") },
+            auth.bearerToken(),
+        )
+        refreshEngagementNow()
+    }
+
+    fun setScreenShareEnabled(enabled: Boolean) {
+        _state.update { it.copy(isScreenShareEnabled = enabled) }
+    }
+
+    fun noteReaction(name: String) {
+        _state.update { it.copy(reactionLabel = name) }
+    }
+
+    private fun startRealtime() {
+        realtime?.close()
+        val channel = "webinar:$slug:engagement"
+        realtime = EngagementRealtime(
+            fetchToken = {
+                api.fetchAblyToken(slug, auth.bearerToken(), accessToken).tokenRequest
+            },
+            channelName = channel,
+            onUpdate = { refreshEngagement() },
+            onReaction = { name -> noteReaction(name) },
+        ).also { runCatching { it.start() } }
+    }
+
+    fun sendMessageToHost(body: String, onDone: (Boolean) -> Unit = {}) {
+        val text = body.trim().take(500)
+        val token = accessToken
+        if (text.isEmpty() || token == null) {
+            onDone(false)
+            return
+        }
+        val id = "pending-" + java.util.UUID.randomUUID()
+        _state.update { it.copy(pendingMessages = it.pendingMessages + PendingChat(id, text)) }
+        viewModelScope.launch {
+            try {
+                api.sendWebinarMessage(slug, text, token, auth.bearerToken())
+                _state.update { it.copy(pendingMessages = it.pendingMessages.filter { item -> item.id != id }) }
+                refreshEngagementNow()
+                onDone(true)
+            } catch (e: Exception) {
+                _state.update { state ->
+                    state.copy(
+                        pendingMessages = state.pendingMessages.map { item ->
+                            if (item.id == id) item.copy(failed = true) else item
+                        },
+                        errorMessage = e.message ?: "Request failed",
+                    )
+                }
+                onDone(false)
+            }
+        }
+    }
+
+    fun retryMessage(id: String) {
+        val item = _state.value.pendingMessages.find { it.id == id } ?: return
+        _state.update { it.copy(pendingMessages = it.pendingMessages.filter { row -> row.id != id }) }
+        sendMessageToHost(item.body)
     }
 
     fun askQuestion(body: String) = runAction {
@@ -398,7 +597,7 @@ class WebinarRoomViewModel(
         engagementJob = viewModelScope.launch {
             while (isActive) {
                 refreshEngagementNow()
-                delay(4_000)
+                delay(20_000)
             }
         }
     }
@@ -410,6 +609,8 @@ class WebinarRoomViewModel(
         statusJob = null
         participantsJob = null
         engagementJob = null
+        realtime?.close()
+        realtime = null
     }
 
     private suspend fun refreshStatus() {
